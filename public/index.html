@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Redpanda Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --accent-dim: #388bfd66;
+      --green: #3fb950;
+      --radius: 8px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 15px;
+    }
+    .header span { color: var(--muted); font-weight: 400; font-size: 13px; }
+    .layout {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
+    .sidebar {
+      width: 220px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 12px 0;
+      overflow-y: auto;
+    }
+    .sidebar h2 {
+      margin: 0 12px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .topic-link {
+      display: block;
+      padding: 8px 16px;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 13px;
+      border-left: 3px solid transparent;
+    }
+    .topic-link:hover { background: rgba(255,255,255,0.05); }
+    .topic-link.active { background: var(--accent-dim); border-left-color: var(--accent); color: var(--accent); }
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 16px;
+    }
+    .main h1 {
+      margin: 0 0 12px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .main .empty {
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 12px;
+    }
+    .msg-meta {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .msg-meta span.partition { color: var(--accent); }
+    .msg-value {
+      word-break: break-all;
+      white-space: pre-wrap;
+    }
+    .msg-value object { color: var(--green); }
+    .status {
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    .status.error { color: #f85149; }
+    .status .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--green); margin-right: 6px; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+  </style>
+</head>
+<body>
+  <header class="header">
+    Redpanda Dashboard
+    <span>Topics & messages</span>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <h2>Topics</h2>
+      <div id="topic-list">Loading…</div>
+    </aside>
+    <main class="main">
+      <h1 id="topic-title">Select a topic</h1>
+      <div id="messages" class="messages"></div>
+      <div id="empty" class="empty" style="display:none;">No messages yet. Produce to this topic to see them here.</div>
+      <div class="status" id="status"><span class="dot"></span> Live</div>
+    </main>
+  </div>
+  <script>
+    const POLL_MS = 2000;
+    let selectedTopic = null;
+    let topicPollTimer = null;
+    let messagePollTimer = null;
+
+    function api(path) {
+      return fetch(path).then((r) => {
+        if (!r.ok) throw new Error(r.statusText);
+        return r.json();
+      });
+    }
+
+    function renderTopicList(topics) {
+      const el = document.getElementById("topic-list");
+      if (!topics.length) {
+        el.innerHTML = "<span style='color:var(--muted);padding:0 16px;font-size:13px'>No topics</span>";
+        return;
+      }
+      el.innerHTML = topics
+        .map(
+          (t) =>
+            `<a href="#" class="topic-link ${t === selectedTopic ? "active" : ""}" data-topic="${t}">${escapeHtml(t)}</a>`
+        )
+        .join("");
+      el.querySelectorAll(".topic-link").forEach((a) => {
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          selectTopic(a.dataset.topic);
+        });
+      });
+    }
+
+    function escapeHtml(s) {
+      const div = document.createElement("div");
+      div.textContent = s;
+      return div.innerHTML;
+    }
+
+    function selectTopic(topic) {
+      selectedTopic = topic;
+      document.getElementById("topic-title").textContent = topic || "Select a topic";
+      document.getElementById("empty").style.display = "none";
+      document.getElementById("messages").innerHTML = "";
+      const links = document.querySelectorAll(".topic-link");
+      links.forEach((a) => a.classList.toggle("active", a.dataset.topic === topic));
+      if (topic) fetchMessages(topic);
+    }
+
+    function formatValue(v) {
+      if (typeof v === "string") return escapeHtml(v);
+      return escapeHtml(JSON.stringify(v, null, 2));
+    }
+
+    function fetchMessages(topic) {
+      if (!topic) return;
+      api(`/api/topics/${encodeURIComponent(topic)}/messages?limit=100`)
+        .then(({ messages }) => {
+          const container = document.getElementById("messages");
+          const empty = document.getElementById("empty");
+          if (!messages.length) {
+            container.innerHTML = "";
+            empty.style.display = "block";
+            return;
+          }
+          empty.style.display = "none";
+          container.innerHTML = messages
+            .map(
+              (m) => `
+            <div class="msg">
+              <div class="msg-meta">
+                <span class="partition">p${m.partition}</span>
+                <span>offset ${m.offset}</span>
+                <span>${typeof m.timestamp === "string" ? m.timestamp : new Date(m.timestamp).toISOString()}</span>
+              </div>
+              <div class="msg-value">${formatValue(m.value)}</div>
+            </div>
+          `
+            )
+            .join("");
+        })
+        .catch((err) => {
+          document.getElementById("status").className = "status error";
+          document.getElementById("status").textContent = "Error: " + err.message;
+        });
+    }
+
+    function pollTopics() {
+      api("/api/topics")
+        .then(({ topics }) => {
+          renderTopicList(topics);
+          if (!selectedTopic && topics.length) selectTopic(topics[0]);
+        })
+        .catch(() => {});
+    }
+
+    function poll() {
+      pollTopics();
+      if (selectedTopic) fetchMessages(selectedTopic);
+    }
+
+    topicPollTimer = setInterval(pollTopics, POLL_MS);
+    messagePollTimer = setInterval(() => selectedTopic && fetchMessages(selectedTopic), POLL_MS);
+    poll();
+  </script>
+</body>
+</html>

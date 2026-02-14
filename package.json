@@ -1,0 +1,25 @@
+{
+  "name": "redpanda-app",
+  "version": "1.0.0",
+  "description": "Simple app to learn Redpanda (Kafka-compatible streaming)",
+  "type": "module",
+  "main": "src/producer.js",
+  "scripts": {
+    "produce": "node src/producer.js",
+    "produce:watch": "node src/producer.js --watch",
+    "consume": "node src/consumer.js",
+    "live": "node src/live.js",
+    "dashboard": "node src/dashboard-server.js",
+    "start": "npm run produce"
+  },
+  "keywords": [
+    "redpanda",
+    "kafka",
+    "streaming"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.2.1",
+    "kafkajs": "^2.2.4"
+  }
+}
